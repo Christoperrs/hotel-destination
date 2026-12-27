@@ -1,46 +1,32 @@
-import type { Config } from "@netlify/functions";
-import { getDatabase } from "@netlify/database";
-import { requireAuth, jsonError } from "./_lib/auth.mts";
+import type { Config, Context } from "@netlify/functions";
+import { db } from "./_lib/db.mts";
+import { requireAuth } from "./_lib/auth.mts";
+import { mapProperty } from "./_lib/tenant.mts";
+import { jsonError, jsonResponse } from "./_lib/http.mts";
 
-const db = getDatabase();
-
-export default async (req: Request) => {
+export default async (req: Request, context: Context) => {
   if (req.method !== "GET") {
     return jsonError("Method not allowed", 405);
   }
 
   try {
-    const authUser = requireAuth(req);
-    const rows = await db.sql<{
-      id: number;
-      email: string;
-      first_name: string;
-      last_name: string;
-      phone: string | null;
-      role: "admin" | "guest";
-      created_at: string;
-    }>`
-      SELECT id, email, first_name, last_name, phone, role, created_at
-      FROM users
-      WHERE id = ${authUser.id}
-      LIMIT 1
+    const authUser = await requireAuth(req, context);
+    const [propRow] = await db.sql`
+      SELECT * FROM properties WHERE id = ${authUser.propertyId} LIMIT 1
     `;
 
-    const user = rows[0];
-    if (!user) {
-      return jsonError("User not found", 404);
-    }
-
-    return Response.json({
+    return jsonResponse({
       user: {
-        id: user.id,
-        email: user.email,
-        firstName: user.first_name,
-        lastName: user.last_name,
-        phone: user.phone,
-        role: user.role,
-        createdAt: user.created_at,
+        id: String(authUser.id),
+        email: authUser.email,
+        firstName: authUser.firstName,
+        lastName: authUser.lastName,
+        phone: authUser.phone || "",
+        role: authUser.role,
+        propertyId: authUser.propertyId,
+        propertySlug: authUser.propertySlug,
       },
+      property: propRow ? mapProperty(propRow) : null,
     });
   } catch (err) {
     if (err instanceof Response) return err;

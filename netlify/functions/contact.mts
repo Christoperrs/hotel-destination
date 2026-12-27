@@ -1,17 +1,23 @@
-import type { Config } from "@netlify/functions";
-import { getDatabase } from "@netlify/database";
-import { requireAdmin, jsonError } from "./_lib/auth.mts";
+import type { Config, Context } from "@netlify/functions";
+import { db } from "./_lib/db.mts";
+import { getAuthUser, requireRoles } from "./_lib/auth.mts";
+import { resolveProperty } from "./_lib/tenant.mts";
+import { logAudit } from "./_lib/audit.mts";
+import { getClientIp, jsonError, jsonResponse, parseJsonBody } from "./_lib/http.mts";
+import { contactSchema, STAFF_ROLES } from "./_lib/validation.mts";
 
-const db = getDatabase();
-
-export default async (req: Request) => {
+export default async (req: Request, context: Context) => {
   if (req.method === "GET") {
     try {
-      requireAdmin(req);
+      const user = await requireRoles(req, context, STAFF_ROLES);
+      const property = await resolveProperty(req, user);
       const rows = await db.sql`
-        SELECT * FROM contact_messages ORDER BY created_at DESC
+        SELECT * FROM contact_messages
+        WHERE property_id = ${property.id}
+        ORDER BY created_at DESC
+        LIMIT 200
       `;
-      return Response.json(
+      return jsonResponse(
         rows.map((r: any) => ({
           id: String(r.id),
           name: r.name,
@@ -32,31 +38,25 @@ export default async (req: Request) => {
 
   if (req.method === "POST") {
     try {
-      const body = await req.json();
-      const name = String(body.name || "").trim();
-      const email = String(body.email || "").trim();
-      const phone = body.phone ? String(body.phone).trim() : null;
-      const subject = String(body.subject || "General Inquiry").trim();
-      const message = String(body.message || "").trim();
-
-      if (!name || !email || !message) {
-        return jsonError("Name, email, and message are required", 400);
-      }
+      const authUser = await getAuthUser(req, context);
+      const property = await resolveProperty(req, authUser);
+      const body = await parseJsonBody(req, contactSchema);
 
       const [created] = await db.sql`
-        INSERT INTO contact_messages (name, email, phone, subject, message)
-        VALUES (${name}, ${email}, ${phone}, ${subject}, ${message})
+        INSERT INTO contact_messages (property_id, name, email, phone, subject, message)
+        VALUES (${property.id}, ${body.name}, ${body.email}, ${body.phone || null}, ${body.subject}, ${body.message})
         RETURNING *
       `;
 
-      return Response.json(
+      return jsonResponse(
         {
           id: String(created.id),
-          message: "Thank you for contacting LuxeStay. We will respond shortly.",
+          message: `Thank you for contacting ${property.name}. We will respond shortly.`,
         },
-        { status: 201 }
+        201
       );
     } catch (err) {
+      if (err instanceof Response) return err;
       console.error("POST /api/contact error:", err);
       return jsonError("Failed to send message", 500);
     }
@@ -64,18 +64,34 @@ export default async (req: Request) => {
 
   if (req.method === "PATCH") {
     try {
-      requireAdmin(req);
+      const user = await requireRoles(req, context, STAFF_ROLES);
+      const property = await resolveProperty(req, user);
       const body = await req.json();
       const id = Number(body.id);
       const status = body.status;
       if (!id || !["new", "read", "replied"].includes(status)) {
         return jsonError("Valid id and status required", 400);
       }
+
       const [updated] = await db.sql`
-        UPDATE contact_messages SET status = ${status} WHERE id = ${id} RETURNING *
+        UPDATE contact_messages
+        SET status = ${status}
+        WHERE id = ${id} AND property_id = ${property.id}
+        RETURNING *
       `;
       if (!updated) return jsonError("Message not found", 404);
-      return Response.json({ id: String(updated.id), status: updated.status });
+
+      await logAudit({
+        propertyId: property.id,
+        actor: user,
+        action: "contact.status_updated",
+        entityType: "contact_message",
+        entityId: id,
+        ipAddress: getClientIp(req, context),
+        metadata: { status },
+      });
+
+      return jsonResponse({ id: String(updated.id), status: updated.status });
     } catch (err) {
       if (err instanceof Response) return err;
       console.error("PATCH /api/contact error:", err);
@@ -88,4 +104,10 @@ export default async (req: Request) => {
 
 export const config: Config = {
   path: "/api/contact",
+  rateLimit: {
+    action: "rate_limit",
+    aggregateBy: "ip",
+    windowSize: 60,
+    windowLimit: 10,
+  },
 };

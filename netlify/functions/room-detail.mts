@@ -1,12 +1,22 @@
 import type { Config, Context } from "@netlify/functions";
-import { getDatabase } from "@netlify/database";
-import { requireAdmin, jsonError } from "./_lib/auth.mts";
-
-const db = getDatabase();
+import { db } from "./_lib/db.mts";
+import { getAuthUser, requireRoles } from "./_lib/auth.mts";
+import { resolveProperty } from "./_lib/tenant.mts";
+import { logAudit } from "./_lib/audit.mts";
+import {
+  getClientIp,
+  jsonError,
+  jsonResponse,
+  parseJsonBody,
+  publicCachedJson,
+  safePurgeTags,
+} from "./_lib/http.mts";
+import { updateRoomSchema } from "./_lib/validation.mts";
 
 function mapRoom(row: any) {
   return {
     id: String(row.id),
+    propertyId: Number(row.property_id),
     name: row.name,
     type: row.type,
     description: row.description,
@@ -34,7 +44,14 @@ export default async (req: Request, context: Context) => {
 
   if (req.method === "GET") {
     try {
-      const [room] = await db.sql`SELECT * FROM rooms WHERE id = ${id} LIMIT 1`;
+      const authUser = await getAuthUser(req, context);
+      const property = await resolveProperty(req, authUser);
+
+      const [room] = await db.sql`
+        SELECT * FROM rooms
+        WHERE id = ${id} AND property_id = ${property.id}
+        LIMIT 1
+      `;
       if (!room) {
         return jsonError("Room not found", 404);
       }
@@ -42,21 +59,45 @@ export default async (req: Request, context: Context) => {
       const reviews = await db.sql`
         SELECT id, author_name, rating, comment, created_at
         FROM reviews
-        WHERE room_id = ${id}
+        WHERE room_id = ${id} AND property_id = ${property.id}
         ORDER BY created_at DESC
+        LIMIT 50
       `;
 
-      return Response.json({
-        ...mapRoom(room),
-        reviews: reviews.map((r: any) => ({
-          id: String(r.id),
-          authorName: r.author_name,
-          rating: Number(r.rating),
-          comment: r.comment,
-          createdAt: r.created_at,
-        })),
-      });
+      const units = await db.sql`
+        SELECT id, unit_number, floor, housekeeping_status
+        FROM room_units
+        WHERE room_id = ${id} AND property_id = ${property.id}
+        ORDER BY floor ASC, unit_number ASC
+      `;
+
+      return publicCachedJson(
+        {
+          ...mapRoom(room),
+          totalUnits: units.filter((u: any) => u.housekeeping_status !== "out_of_order").length,
+          units: units.map((u: any) => ({
+            id: String(u.id),
+            unitNumber: u.unit_number,
+            floor: Number(u.floor),
+            housekeepingStatus: u.housekeeping_status,
+          })),
+          reviews: reviews.map((r: any) => ({
+            id: String(r.id),
+            authorName: r.author_name,
+            rating: Number(r.rating),
+            comment: r.comment,
+            createdAt: r.created_at,
+          })),
+        },
+        {
+          tags: [`rooms-${property.id}`, `room-${id}`],
+          varyQuery: ["property"],
+          ttl: 60,
+          swr: 300,
+        }
+      );
     } catch (err) {
+      if (err instanceof Response) return err;
       console.error("GET /api/rooms/:id error:", err);
       return jsonError("Failed to fetch room", 500);
     }
@@ -64,10 +105,13 @@ export default async (req: Request, context: Context) => {
 
   if (req.method === "PATCH") {
     try {
-      requireAdmin(req);
-      const body = await req.json();
+      const user = await requireRoles(req, context, ["property_admin", "manager"]);
+      const property = await resolveProperty(req, user);
+      const body = await parseJsonBody(req, updateRoomSchema);
 
-      const [existing] = await db.sql`SELECT * FROM rooms WHERE id = ${id} LIMIT 1`;
+      const [existing] = await db.sql`
+        SELECT * FROM rooms WHERE id = ${id} AND property_id = ${property.id} LIMIT 1
+      `;
       if (!existing) {
         return jsonError("Room not found", 404);
       }
@@ -88,29 +132,39 @@ export default async (req: Request, context: Context) => {
           type = ${body.type ?? existing.type},
           description = ${body.description ?? existing.description},
           short_description = ${body.shortDescription ?? existing.short_description},
-          price = ${body.price != null ? Number(body.price) : Number(existing.price)},
-          capacity = ${body.capacity != null ? Number(body.capacity) : Number(existing.capacity)},
-          size = ${body.size != null ? Number(body.size) : Number(existing.size)},
+          price = ${body.price != null ? body.price : Number(existing.price)},
+          capacity = ${body.capacity != null ? body.capacity : Number(existing.capacity)},
+          size = ${body.size != null ? body.size : Number(existing.size)},
           beds = ${body.beds ?? existing.beds},
           images = ${images}::jsonb,
           amenities = ${amenities}::jsonb,
-          featured = ${body.featured !== undefined ? Boolean(body.featured) : existing.featured},
-          available = ${body.available !== undefined ? Boolean(body.available) : existing.available},
+          featured = ${body.featured !== undefined ? body.featured : existing.featured},
+          available = ${body.available !== undefined ? body.available : existing.available},
           weekend_price_multiplier = ${
             body.weekendPriceMultiplier != null
-              ? Number(body.weekendPriceMultiplier)
+              ? body.weekendPriceMultiplier
               : Number(existing.weekend_price_multiplier)
           },
           holiday_price_multiplier = ${
             body.holidayPriceMultiplier != null
-              ? Number(body.holidayPriceMultiplier)
+              ? body.holidayPriceMultiplier
               : Number(existing.holiday_price_multiplier)
           }
-        WHERE id = ${id}
+        WHERE id = ${id} AND property_id = ${property.id}
         RETURNING *
       `;
 
-      return Response.json(mapRoom(updated));
+      await logAudit({
+        propertyId: property.id,
+        actor: user,
+        action: "room.updated",
+        entityType: "room",
+        entityId: id,
+        ipAddress: getClientIp(req, context),
+      });
+
+      await safePurgeTags([`rooms-${property.id}`, `room-${id}`]);
+      return jsonResponse(mapRoom(updated));
     } catch (err) {
       if (err instanceof Response) return err;
       console.error("PATCH /api/rooms/:id error:", err);
@@ -120,14 +174,27 @@ export default async (req: Request, context: Context) => {
 
   if (req.method === "DELETE") {
     try {
-      requireAdmin(req);
+      const user = await requireRoles(req, context, ["property_admin", "manager"]);
+      const property = await resolveProperty(req, user);
+
       const [deleted] = await db.sql`
-        DELETE FROM rooms WHERE id = ${id} RETURNING id
+        DELETE FROM rooms WHERE id = ${id} AND property_id = ${property.id} RETURNING id
       `;
       if (!deleted) {
         return jsonError("Room not found", 404);
       }
-      return Response.json({ deleted: true, id: String(id) });
+
+      await logAudit({
+        propertyId: property.id,
+        actor: user,
+        action: "room.deleted",
+        entityType: "room",
+        entityId: id,
+        ipAddress: getClientIp(req, context),
+      });
+
+      await safePurgeTags([`rooms-${property.id}`, `room-${id}`]);
+      return jsonResponse({ deleted: true, id: String(id) });
     } catch (err) {
       if (err instanceof Response) return err;
       console.error("DELETE /api/rooms/:id error:", err);

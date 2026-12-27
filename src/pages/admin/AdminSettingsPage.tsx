@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { apiFetch } from "../../lib/api";
+import { useTenant } from "../../context/TenantContext";
 
 export function AdminSettingsPage() {
+  const { refreshProperty } = useTenant();
   const [general, setGeneral] = useState({
     hotelName: "LuxeStay Hotel",
     email: "info@luxestay.com",
@@ -27,17 +29,18 @@ export function AdminSettingsPage() {
       method: "PUT",
       body: JSON.stringify({ general }),
     });
+    await refreshProperty();
     setSaved(true);
   };
 
   return (
     <div className="max-w-2xl">
       <h1 className="font-serif text-3xl font-bold text-secondary-900 mb-6">
-        Hotel Settings
+        Property Settings
       </h1>
       {saved && (
         <div className="mb-4 p-3 rounded bg-success-50 text-success-700 text-sm">
-          Settings saved to database.
+          Settings saved and CDN cache refreshed.
         </div>
       )}
       <form
@@ -53,23 +56,49 @@ export function AdminSettingsPage() {
             className="input"
           />
         </div>
-        <div>
-          <label className="block text-sm font-medium mb-1">Email</label>
-          <input
-            type="email"
-            value={general.email}
-            onChange={(e) => setGeneral({ ...general, email: e.target.value })}
-            className="input"
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">Email</label>
+            <input
+              type="email"
+              value={general.email}
+              onChange={(e) => setGeneral({ ...general, email: e.target.value })}
+              className="input"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium mb-1">Phone</label>
+            <input
+              type="text"
+              value={general.phone}
+              onChange={(e) => setGeneral({ ...general, phone: e.target.value })}
+              className="input"
+            />
+          </div>
         </div>
-        <div>
-          <label className="block text-sm font-medium mb-1">Phone</label>
-          <input
-            type="text"
-            value={general.phone}
-            onChange={(e) => setGeneral({ ...general, phone: e.target.value })}
-            className="input"
-          />
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">Currency</label>
+            <select
+              value={general.currency}
+              onChange={(e) => setGeneral({ ...general, currency: e.target.value })}
+              className="input"
+            >
+              <option value="USD">USD</option>
+              <option value="IDR">IDR</option>
+              <option value="EUR">EUR</option>
+              <option value="SGD">SGD</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-sm font-medium mb-1">Timezone</label>
+            <input
+              type="text"
+              value={general.timezone}
+              onChange={(e) => setGeneral({ ...general, timezone: e.target.value })}
+              className="input"
+            />
+          </div>
         </div>
         <div>
           <label className="block text-sm font-medium mb-1">Address</label>

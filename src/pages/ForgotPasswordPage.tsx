@@ -100,16 +100,16 @@ export function ForgotPasswordPage() {
             <input
               type="text"
               required
-              placeholder="Reset Token"
+              placeholder="Paste reset token"
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              className="input font-mono uppercase"
+              className="input font-mono text-sm"
             />
             <input
               type="password"
               required
-              minLength={6}
-              placeholder="New Password (min 6 chars)"
+              minLength={8}
+              placeholder="New Password (min 8 chars, A-Z, a-z, 0-9)"
               value={newPassword}
               onChange={(e) => setNewPassword(e.target.value)}
               className="input"

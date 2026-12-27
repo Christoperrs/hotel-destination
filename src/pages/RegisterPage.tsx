@@ -32,7 +32,7 @@ export function RegisterPage() {
           Create Account
         </h1>
         <p className="text-secondary-600 text-sm text-center mb-6">
-          Join LuxeStay for seamless reservations and member perks.
+          Join LuxeStay for seamless reservations and loyalty rewards.
         </p>
 
         {error && (
@@ -75,6 +75,7 @@ export function RegisterPage() {
             <input
               type="email"
               required
+              autoComplete="email"
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               className="input"
@@ -98,11 +99,16 @@ export function RegisterPage() {
             <input
               type="password"
               required
-              minLength={6}
+              minLength={8}
+              autoComplete="new-password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               className="input"
+              placeholder="Min 8 chars, A-Z, a-z, 0-9"
             />
+            <p className="text-xs text-secondary-500 mt-1">
+              Must be at least 8 characters with uppercase, lowercase, and a number.
+            </p>
           </div>
           <button
             type="submit"

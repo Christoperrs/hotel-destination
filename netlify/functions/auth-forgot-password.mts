@@ -1,79 +1,116 @@
-import type { Config } from "@netlify/functions";
-import { getDatabase } from "@netlify/database";
-import { hashPassword, jsonError } from "./_lib/auth.mts";
+import crypto from "node:crypto";
+import type { Config, Context } from "@netlify/functions";
+import { db, withTransaction } from "./_lib/db.mts";
+import { hashPassword, revokeAllUserSessions, sha256 } from "./_lib/auth.mts";
+import { logAudit } from "./_lib/audit.mts";
+import { getClientIp, jsonError, jsonResponse, parseJsonBody } from "./_lib/http.mts";
+import { forgotPasswordSchema } from "./_lib/validation.mts";
 
-const db = getDatabase();
-
-export default async (req: Request) => {
+export default async (req: Request, context: Context) => {
   if (req.method !== "POST") {
     return jsonError("Method not allowed", 405);
   }
 
   try {
-    const body = await req.json();
+    const body = await parseJsonBody(req, forgotPasswordSchema);
+    const ipAddress = getClientIp(req, context);
 
-    // Step 1: Request reset token
     if (body.action === "request") {
-      const email = String(body.email || "").trim().toLowerCase();
-      if (!email) return jsonError("Email is required", 400);
-
-      const [user] = await db.sql`
-        SELECT id, email FROM users WHERE LOWER(email) = ${email} LIMIT 1
+      const email = body.email.toLowerCase();
+      const [user] = await db.sql<{ id: number; property_id: number }>`
+        SELECT id, property_id FROM users WHERE LOWER(email) = ${email} AND is_active = TRUE LIMIT 1
       `;
 
-      // Always return success message to avoid leaking account existence
+      const genericMessage =
+        "If an account exists for this email, password reset instructions have been processed.";
+
       if (!user) {
-        return Response.json({
-          message: "If an account exists for this email, a reset token has been generated.",
-        });
+        return jsonResponse({ message: genericMessage });
       }
 
-      const token = Math.random().toString(36).substring(2, 10).toUpperCase();
-      await db.sql`
-        INSERT INTO password_resets (user_id, token, expires_at)
-        VALUES (${user.id}, ${token}, NOW() + INTERVAL '1 hour')
-      `;
+      const rawToken = crypto.randomBytes(32).toString("hex");
+      const tokenHash = sha256(rawToken);
 
-      return Response.json({
-        message: "Password reset token generated (valid for 1 hour).",
-        demoResetToken: token,
+      await withTransaction(async (tx) => {
+        await tx.query(
+          `UPDATE password_resets SET used = TRUE WHERE user_id = $1 AND used = FALSE`,
+          [user.id]
+        );
+        await tx.query(
+          `INSERT INTO password_resets (user_id, token, expires_at)
+           VALUES ($1, $2, NOW() + INTERVAL '30 minutes')`,
+          [user.id, tokenHash]
+        );
+        await logAudit(
+          {
+            propertyId: Number(user.property_id),
+            actorEmail: email,
+            action: "auth.password_reset_requested",
+            entityType: "user",
+            entityId: user.id,
+            ipAddress,
+          },
+          tx
+        );
       });
+
+      const allowDemo =
+        Netlify.env.get("ALLOW_DEMO_RESET_TOKEN") === "true" &&
+        Netlify.env.get("CONTEXT") !== "production";
+
+      return jsonResponse(
+        allowDemo
+          ? { message: genericMessage, demoResetToken: rawToken }
+          : { message: genericMessage }
+      );
     }
 
-    // Step 2: Confirm reset with token + newPassword
-    if (body.action === "reset") {
-      const token = String(body.token || "").trim().toUpperCase();
-      const newPassword = String(body.newPassword || "");
+    // Reset password using raw token matched against SHA-256 hash in DB
+    const tokenHash = sha256(body.token);
+    const newPasswordHash = await hashPassword(body.newPassword);
 
-      if (!token || newPassword.length < 6) {
-        return jsonError("Valid token and password (min 6 chars) are required", 400);
+    const resetUser = await withTransaction(async (tx) => {
+      const resetRes = await tx.query(
+        `SELECT pr.id, pr.user_id, u.property_id, u.email
+         FROM password_resets pr
+         JOIN users u ON u.id = pr.user_id
+         WHERE pr.token = $1 AND pr.used = FALSE AND pr.expires_at > NOW()
+         FOR UPDATE`,
+        [tokenHash]
+      );
+      const row = resetRes.rows[0];
+      if (!row) {
+        throw jsonError("Invalid or expired reset token", 400);
       }
 
-      const [reset] = await db.sql`
-        SELECT * FROM password_resets
-        WHERE token = ${token} AND used = FALSE AND expires_at > NOW()
-        LIMIT 1
-      `;
+      await tx.query(
+        `UPDATE users
+         SET password_hash = $1, failed_login_attempts = 0, locked_until = NULL
+         WHERE id = $2`,
+        [newPasswordHash, row.user_id]
+      );
+      await tx.query(`UPDATE password_resets SET used = TRUE WHERE id = $1`, [row.id]);
+      await logAudit(
+        {
+          propertyId: Number(row.property_id),
+          actorEmail: row.email,
+          action: "auth.password_reset_completed",
+          entityType: "user",
+          entityId: row.user_id,
+          ipAddress,
+        },
+        tx
+      );
+      return row;
+    });
 
-      if (!reset) {
-        return jsonError("Invalid or expired reset token", 400);
-      }
+    await revokeAllUserSessions(Number(resetUser.user_id));
 
-      const passwordHash = await hashPassword(newPassword);
-      await db.sql`
-        UPDATE users SET password_hash = ${passwordHash} WHERE id = ${reset.user_id}
-      `;
-      await db.sql`
-        UPDATE password_resets SET used = TRUE WHERE id = ${reset.id}
-      `;
-
-      return Response.json({
-        message: "Your password has been updated. You can now sign in.",
-      });
-    }
-
-    return jsonError("Invalid action", 400);
+    return jsonResponse({
+      message: "Your password has been updated and all previous sessions were signed out.",
+    });
   } catch (err) {
+    if (err instanceof Response) return err;
     console.error("Forgot password error:", err);
     return jsonError("Internal server error", 500);
   }
@@ -81,4 +118,10 @@ export default async (req: Request) => {
 
 export const config: Config = {
   path: "/api/auth/forgot-password",
+  rateLimit: {
+    action: "rate_limit",
+    aggregateBy: "ip",
+    windowSize: 300,
+    windowLimit: 5,
+  },
 };

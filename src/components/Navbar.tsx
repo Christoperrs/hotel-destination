@@ -2,38 +2,48 @@ import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Menu, X, User as UserIcon, LogOut, Shield, CalendarCheck } from "lucide-react";
 import { useAuth } from "../context/AuthContext";
+import { useTenant } from "../context/TenantContext";
 
 export function Navbar() {
   const [open, setOpen] = useState(false);
-  const { isAuthenticated, user, logout } = useAuth();
+  const { isAuthenticated, isStaff, user, logout } = useAuth();
+  const { property } = useTenant();
   const location = useLocation();
   const navigate = useNavigate();
 
   const navLinks = [
     { to: "/", label: "Home" },
     { to: "/rooms", label: "Rooms & Suites" },
-    { to: "/meeting-rooms", label: "Meeting Rooms" },
     { to: "/special-offers", label: "Offers" },
     { to: "/track-booking", label: "Track Booking" },
+    { to: "/saas", label: "For Hotels (SaaS)" },
     { to: "/contact", label: "Contact" },
   ];
 
-  const handleLogout = () => {
-    logout();
+  const handleLogout = async () => {
+    await logout();
     setOpen(false);
     navigate("/");
   };
+
+  const brandName = property?.name || "LuxeStay";
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-gray-100 shadow-sm">
       <div className="container flex items-center justify-between h-20">
         <Link to="/" className="flex items-center space-x-2">
           <span className="font-serif text-2xl font-bold tracking-tight text-secondary-900">
-            Luxe<span className="text-accent-500">Stay</span>
+            {brandName === "LuxeStay Hotel" || brandName === "LuxeStay" ? (
+              <>
+                Luxe<span className="text-accent-500">Stay</span>
+              </>
+            ) : (
+              brandName
+            )}
           </span>
         </Link>
 
-        <nav className="hidden md:flex items-center space-x-8">
+        <nav className="hidden lg:flex items-center space-x-6">
           {navLinks.map((link) => {
             const active = location.pathname === link.to;
             return (
@@ -52,16 +62,16 @@ export function Navbar() {
           })}
         </nav>
 
-        <div className="hidden md:flex items-center space-x-4">
+        <div className="hidden lg:flex items-center space-x-4">
           {isAuthenticated && user ? (
             <>
-              {user.role === "admin" ? (
+              {isStaff ? (
                 <Link
                   to="/admin"
                   className="inline-flex items-center text-sm font-medium text-secondary-700 hover:text-primary-600"
                 >
                   <Shield size={16} className="mr-1.5 text-accent-500" />
-                  Admin
+                  ERP Console
                 </Link>
               ) : (
                 <Link
@@ -98,7 +108,7 @@ export function Navbar() {
         </div>
 
         <button
-          className="md:hidden p-2 text-secondary-700"
+          className="lg:hidden p-2 text-secondary-700"
           onClick={() => setOpen(!open)}
           aria-label="Toggle Menu"
         >
@@ -107,7 +117,7 @@ export function Navbar() {
       </div>
 
       {open && (
-        <div className="md:hidden border-t border-gray-100 bg-white px-4 py-4 space-y-3">
+        <div className="lg:hidden border-t border-gray-100 bg-white px-4 py-4 space-y-3">
           {navLinks.map((link) => (
             <Link
               key={link.to}
@@ -121,13 +131,13 @@ export function Navbar() {
           <div className="pt-3 border-t border-gray-100 space-y-2">
             {isAuthenticated && user ? (
               <>
-                {user.role === "admin" ? (
+                {isStaff ? (
                   <Link
                     to="/admin"
                     onClick={() => setOpen(false)}
                     className="block py-2 text-base font-medium text-secondary-700"
                   >
-                    Admin Dashboard
+                    ERP Console
                   </Link>
                 ) : (
                   <Link

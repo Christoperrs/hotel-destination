@@ -6,6 +6,7 @@ import { apiFetch } from "../lib/api";
 
 export function TrackBookingPage() {
   const [ref, setRef] = useState("");
+  const [email, setEmail] = useState("");
   const [booking, setBooking] = useState<Booking | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
@@ -17,7 +18,9 @@ export function TrackBookingPage() {
     setBooking(null);
     try {
       const data = await apiFetch<Booking>(
-        `/api/bookings/${encodeURIComponent(ref.trim().toUpperCase())}`
+        `/api/bookings/${encodeURIComponent(ref.trim().toUpperCase())}?email=${encodeURIComponent(
+          email.trim().toLowerCase()
+        )}`
       );
       setBooking(data);
     } catch (err) {
@@ -34,11 +37,11 @@ export function TrackBookingPage() {
           Track Your Reservation
         </h1>
         <p className="text-secondary-600 text-center mb-8">
-          Enter your booking reference (e.g. LX-20261227-ABCD) to check status or complete payment.
+          For guest privacy, enter both your booking reference and the email address used during booking.
         </p>
 
-        <form onSubmit={handleLookup} className="flex gap-3 mb-8">
-          <div className="relative flex-1">
+        <form onSubmit={handleLookup} className="bg-white p-6 rounded-lg shadow-sm space-y-4 mb-8">
+          <div className="relative">
             <Search
               size={18}
               className="absolute left-3 top-1/2 -translate-y-1/2 text-secondary-400"
@@ -46,14 +49,22 @@ export function TrackBookingPage() {
             <input
               type="text"
               required
-              placeholder="LX-YYYYMMDD-XXXX"
+              placeholder="LX-YYYYMMDD-XXXXXXXX"
               value={ref}
               onChange={(e) => setRef(e.target.value)}
               className="input pl-10 font-mono uppercase"
             />
           </div>
-          <button type="submit" disabled={loading} className="btn btn-primary">
-            {loading ? "Searching..." : "Find"}
+          <input
+            type="email"
+            required
+            placeholder="Booking email address (e.g. guest@example.com)"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            className="input"
+          />
+          <button type="submit" disabled={loading} className="btn btn-primary w-full">
+            {loading ? "Verifying..." : "Find Reservation"}
           </button>
         </form>
 
@@ -70,13 +81,16 @@ export function TrackBookingPage() {
                 {booking.bookingRef}
               </span>
               <span className="px-3 py-1 rounded-full text-xs font-semibold capitalize bg-primary-50 text-primary-700">
-                {booking.status}
+                {booking.status.replace("_", " ")}
               </span>
             </div>
             <div className="grid grid-cols-2 gap-3 text-sm">
               <div>
                 <span className="text-secondary-500 block">Room</span>
-                <span className="font-semibold">{booking.roomName}</span>
+                <span className="font-semibold">
+                  {booking.roomName}
+                  {booking.unitNumber ? ` (Unit ${booking.unitNumber})` : ""}
+                </span>
               </div>
               <div>
                 <span className="text-secondary-500 block">Guest</span>
@@ -84,11 +98,11 @@ export function TrackBookingPage() {
               </div>
               <div>
                 <span className="text-secondary-500 block">Check-in</span>
-                <span>{String(booking.checkIn).slice(0, 10)}</span>
+                <span>{booking.checkIn}</span>
               </div>
               <div>
                 <span className="text-secondary-500 block">Check-out</span>
-                <span>{String(booking.checkOut).slice(0, 10)}</span>
+                <span>{booking.checkOut}</span>
               </div>
               <div>
                 <span className="text-secondary-500 block">Total</span>
@@ -105,7 +119,9 @@ export function TrackBookingPage() {
             </div>
             {booking.paymentStatus === "unpaid" && booking.status !== "cancelled" && (
               <Link
-                to={`/payment?ref=${encodeURIComponent(booking.bookingRef)}`}
+                to={`/payment?ref=${encodeURIComponent(
+                  booking.bookingRef
+                )}&email=${encodeURIComponent(email.trim().toLowerCase())}`}
                 className="btn btn-accent w-full text-center"
               >
                 Complete Payment

@@ -2,13 +2,15 @@ import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Calendar, Users, CheckCircle2 } from "lucide-react";
 import { Room, Booking } from "../types";
-import { apiFetch } from "../lib/api";
+import { apiFetch, createIdempotencyKey } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+import { useTenant } from "../context/TenantContext";
 
 export function BookingPage() {
   const [searchParams] = useSearchParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { property } = useTenant();
 
   const [rooms, setRooms] = useState<Room[]>([]);
   const [roomId, setRoomId] = useState(searchParams.get("roomId") || "");
@@ -46,7 +48,7 @@ export function BookingPage() {
         }
       })
       .catch(console.error);
-  }, [checkIn, checkOut]);
+  }, [checkIn, checkOut, property?.slug]);
 
   useEffect(() => {
     if (user) {
@@ -57,6 +59,7 @@ export function BookingPage() {
   }, [user]);
 
   const selectedRoom = rooms.find((r) => r.id === roomId);
+  const taxRate = property?.taxRate ?? 0.12;
 
   const calculatePreview = () => {
     if (!selectedRoom || !checkIn || !checkOut) return null;
@@ -84,7 +87,7 @@ export function BookingPage() {
           : Math.min(subtotal, appliedPromo.discountValue);
     }
     const discountedSubtotal = Math.max(0, subtotal - discount);
-    const tax = Math.round(discountedSubtotal * 0.12 * 100) / 100;
+    const tax = Math.round(discountedSubtotal * taxRate * 100) / 100;
     const total = Math.round((discountedSubtotal + tax) * 100) / 100;
     return { nights, subtotal, discount, tax, total };
   };
@@ -113,6 +116,9 @@ export function BookingPage() {
     try {
       const booking = await apiFetch<Booking>("/api/bookings", {
         method: "POST",
+        headers: {
+          "Idempotency-Key": createIdempotencyKey(),
+        },
         body: JSON.stringify({
           roomId,
           checkIn,
@@ -126,7 +132,11 @@ export function BookingPage() {
           promoCode: appliedPromo?.code || undefined,
         }),
       });
-      navigate(`/payment?ref=${encodeURIComponent(booking.bookingRef)}`);
+      navigate(
+        `/payment?ref=${encodeURIComponent(booking.bookingRef)}&email=${encodeURIComponent(
+          booking.guestEmail
+        )}`
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create booking");
     } finally {
@@ -141,7 +151,7 @@ export function BookingPage() {
           Reserve Your Stay
         </h1>
         <p className="text-secondary-600 mb-8">
-          Select your dates, accommodation, and guest details to proceed to checkout.
+          Real-time unit allocation with transactional zero double-booking protection.
         </p>
 
         {error && (
@@ -244,7 +254,13 @@ export function BookingPage() {
                       </div>
                       <div className="text-xs text-secondary-500">
                         Max {r.capacity} guests • {r.size} m² •{" "}
-                        {r.available ? "Available" : "Booked for these dates"}
+                        {r.available ? (
+                          <span className="text-success-700 font-medium">
+                            {r.availableUnits ?? r.totalUnits ?? 1} unit(s) left
+                          </span>
+                        ) : (
+                          <span className="text-red-600 font-medium">Sold out</span>
+                        )}
                       </div>
                     </button>
                   );
@@ -311,7 +327,6 @@ export function BookingPage() {
             </div>
           </div>
 
-          {/* Summary */}
           <div>
             <div className="bg-white rounded-lg p-6 shadow-elegant sticky top-28">
               <h3 className="font-serif text-xl font-semibold mb-4 pb-3 border-b">
@@ -365,7 +380,7 @@ export function BookingPage() {
                         <span>{preview.nights} night(s)</span>
                       </div>
                       <div className="flex justify-between">
-                        <span>Subtotal</span>
+                        <span>Est. Subtotal</span>
                         <span>${preview.subtotal.toFixed(2)}</span>
                       </div>
                       {preview.discount > 0 && (
@@ -375,17 +390,20 @@ export function BookingPage() {
                         </div>
                       )}
                       <div className="flex justify-between">
-                        <span>Taxes & Fees (12%)</span>
+                        <span>Taxes ({Math.round(taxRate * 100)}%)</span>
                         <span>${preview.tax.toFixed(2)}</span>
                       </div>
                       <div className="flex justify-between font-bold text-lg text-secondary-900 border-t pt-2">
-                        <span>Total</span>
+                        <span>Est. Total</span>
                         <span>${preview.total.toFixed(2)}</span>
                       </div>
+                      <p className="text-[11px] text-secondary-400">
+                        Final price includes any active seasonal rate rules calculated securely on the server.
+                      </p>
                     </div>
                   ) : (
                     <p className="text-sm text-secondary-500">
-                      Select valid check-in and check-out dates to see total pricing.
+                      Select valid check-in and check-out dates to preview pricing.
                     </p>
                   )}
                   <button
