@@ -35,8 +35,18 @@ export function Footer() {
               </Link>
             </li>
             <li>
-              <Link to="/booking" className="hover:text-white transition-colors">
-                Reserve a Stay
+              <Link to="/special-offers" className="hover:text-white transition-colors">
+                Special Offers
+              </Link>
+            </li>
+            <li>
+              <Link to="/dining" className="hover:text-white transition-colors">
+                Fine Dining
+              </Link>
+            </li>
+            <li>
+              <Link to="/gallery" className="hover:text-white transition-colors">
+                Photo Gallery
               </Link>
             </li>
           </ul>
@@ -48,23 +58,28 @@ export function Footer() {
           </h4>
           <ul className="space-y-2 text-sm">
             <li>
+              <Link to="/track-booking" className="hover:text-white transition-colors">
+                Track Reservation
+              </Link>
+            </li>
+            <li>
               <Link to="/account/bookings" className="hover:text-white transition-colors">
                 My Reservations
               </Link>
             </li>
             <li>
-              <Link to="/contact" className="hover:text-white transition-colors">
-                Contact Concierge
+              <Link to="/faq" className="hover:text-white transition-colors">
+                FAQ
               </Link>
             </li>
             <li>
-              <Link to="/login" className="hover:text-white transition-colors">
-                Member Sign In
+              <Link to="/cancellation-policy" className="hover:text-white transition-colors">
+                Cancellation Policy
               </Link>
             </li>
             <li>
-              <Link to="/register" className="hover:text-white transition-colors">
-                Join LuxeStay
+              <Link to="/privacy-policy" className="hover:text-white transition-colors">
+                Privacy & Terms
               </Link>
             </li>
           </ul>

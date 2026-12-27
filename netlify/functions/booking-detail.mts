@@ -88,6 +88,16 @@ export default async (req: Request, context: Context) => {
       // Guest checkout payment completion (by bookingRef or authenticated owner)
       if (body.action === "pay") {
         const paymentMethod = String(body.paymentMethod || "credit_card");
+        const txRef = `TXN-${Date.now().toString(36).toUpperCase()}-${Math.random()
+          .toString(36)
+          .substring(2, 6)
+          .toUpperCase()}`;
+
+        await db.sql`
+          INSERT INTO payments (booking_id, amount, method, status, transaction_ref)
+          VALUES (${booking.id}, ${Number(booking.total_price)}, ${paymentMethod}, 'paid', ${txRef})
+        `;
+
         const [updated] = await db.sql`
           UPDATE bookings
           SET
@@ -104,6 +114,7 @@ export default async (req: Request, context: Context) => {
           status: updated.status,
           paymentStatus: updated.payment_status,
           paymentMethod: updated.payment_method,
+          transactionRef: txRef,
           paidAt: updated.paid_at,
         });
       }

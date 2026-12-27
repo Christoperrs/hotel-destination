@@ -22,6 +22,13 @@ export function BookingPage() {
   const [guestEmail, setGuestEmail] = useState(user?.email || "");
   const [guestPhone, setGuestPhone] = useState(user?.phone || "");
   const [specialRequests, setSpecialRequests] = useState("");
+  const [promoCode, setPromoCode] = useState(searchParams.get("promo") || "");
+  const [appliedPromo, setAppliedPromo] = useState<{
+    code: string;
+    discountType: "percent" | "fixed";
+    discountValue: number;
+  } | null>(null);
+  const [promoError, setPromoError] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
 
@@ -69,12 +76,35 @@ export function BookingPage() {
           : selectedRoom.price;
     }
     subtotal = Math.round(subtotal * 100) / 100;
-    const tax = Math.round(subtotal * 0.12 * 100) / 100;
-    const total = Math.round((subtotal + tax) * 100) / 100;
-    return { nights, subtotal, tax, total };
+    let discount = 0;
+    if (appliedPromo) {
+      discount =
+        appliedPromo.discountType === "percent"
+          ? Math.round(subtotal * (appliedPromo.discountValue / 100) * 100) / 100
+          : Math.min(subtotal, appliedPromo.discountValue);
+    }
+    const discountedSubtotal = Math.max(0, subtotal - discount);
+    const tax = Math.round(discountedSubtotal * 0.12 * 100) / 100;
+    const total = Math.round((discountedSubtotal + tax) * 100) / 100;
+    return { nights, subtotal, discount, tax, total };
   };
 
   const preview = calculatePreview();
+
+  const handleApplyPromo = async () => {
+    if (!promoCode.trim()) return;
+    setPromoError("");
+    try {
+      const nights = preview?.nights || 1;
+      const res = await apiFetch<any>(
+        `/api/promos?code=${encodeURIComponent(promoCode.trim())}&nights=${nights}`
+      );
+      setAppliedPromo(res);
+    } catch (err) {
+      setAppliedPromo(null);
+      setPromoError(err instanceof Error ? err.message : "Invalid promo code");
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -93,6 +123,7 @@ export function BookingPage() {
           guestEmail,
           guestPhone,
           specialRequests,
+          promoCode: appliedPromo?.code || undefined,
         }),
       });
       navigate(`/payment?ref=${encodeURIComponent(booking.bookingRef)}`);
@@ -301,6 +332,32 @@ export function BookingPage() {
                       ${selectedRoom.price} base rate
                     </div>
                   </div>
+                  <div className="border-t pt-3 space-y-2">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Promo code"
+                        value={promoCode}
+                        onChange={(e) => setPromoCode(e.target.value.toUpperCase())}
+                        className="input py-2 text-sm font-mono uppercase"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyPromo}
+                        className="btn btn-outline py-2 px-3 text-xs shrink-0"
+                      >
+                        Apply
+                      </button>
+                    </div>
+                    {promoError && (
+                      <p className="text-xs text-red-600">{promoError}</p>
+                    )}
+                    {appliedPromo && (
+                      <p className="text-xs text-success-700 font-medium">
+                        Promo {appliedPromo.code} applied!
+                      </p>
+                    )}
+                  </div>
                   {preview ? (
                     <div className="space-y-2 text-sm border-t pt-4">
                       <div className="flex justify-between">
@@ -311,6 +368,12 @@ export function BookingPage() {
                         <span>Subtotal</span>
                         <span>${preview.subtotal.toFixed(2)}</span>
                       </div>
+                      {preview.discount > 0 && (
+                        <div className="flex justify-between text-success-700">
+                          <span>Promo Discount</span>
+                          <span>-${preview.discount.toFixed(2)}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between">
                         <span>Taxes & Fees (12%)</span>
                         <span>${preview.tax.toFixed(2)}</span>

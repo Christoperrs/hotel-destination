@@ -127,6 +127,39 @@ export default async (req: Request) => {
         checkOut,
       });
 
+      let promoCode: string | null = null;
+      let discountAmount = 0;
+
+      if (body.promoCode) {
+        const code = String(body.promoCode).trim().toUpperCase();
+        const [promo] = await db.sql`
+          SELECT * FROM promo_codes
+          WHERE UPPER(code) = ${code}
+            AND active = TRUE
+            AND valid_from <= CURRENT_DATE
+            AND valid_until >= CURRENT_DATE
+          LIMIT 1
+        `;
+        if (!promo) {
+          return jsonError("Invalid or expired promo code", 400);
+        }
+        if (pricing.nights < Number(promo.min_nights)) {
+          return jsonError(
+            `Promo ${code} requires at least ${promo.min_nights} night(s)`,
+            400
+          );
+        }
+        promoCode = promo.code;
+        discountAmount =
+          promo.discount_type === "percent"
+            ? Math.round(pricing.subtotal * (Number(promo.discount_value) / 100) * 100) / 100
+            : Math.min(pricing.subtotal, Number(promo.discount_value));
+      }
+
+      const discountedSubtotal = Math.max(0, pricing.subtotal - discountAmount);
+      const discountedTax = Math.round(discountedSubtotal * 0.12 * 100) / 100;
+      const finalTotal = Math.round((discountedSubtotal + discountedTax) * 100) / 100;
+
       const bookingRef = generateBookingRef();
       const status =
         authUser?.role === "admin" && body.status ? body.status : "pending";
@@ -135,7 +168,7 @@ export default async (req: Request) => {
         INSERT INTO bookings (
           booking_ref, user_id, room_id, guest_name, guest_email, guest_phone,
           check_in, check_out, adults, children, special_requests,
-          total_price, status, payment_status
+          promo_code, discount_amount, total_price, status, payment_status
         )
         VALUES (
           ${bookingRef},
@@ -149,7 +182,9 @@ export default async (req: Request) => {
           ${adults},
           ${children},
           ${specialRequests},
-          ${pricing.total},
+          ${promoCode},
+          ${discountAmount},
+          ${finalTotal},
           ${status},
           'unpaid'
         )

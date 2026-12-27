@@ -13,7 +13,8 @@ export function Navbar() {
     { to: "/", label: "Home" },
     { to: "/rooms", label: "Rooms & Suites" },
     { to: "/meeting-rooms", label: "Meeting Rooms" },
-    { to: "/amenities", label: "Amenities" },
+    { to: "/special-offers", label: "Offers" },
+    { to: "/track-booking", label: "Track Booking" },
     { to: "/contact", label: "Contact" },
   ];
 

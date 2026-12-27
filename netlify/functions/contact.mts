@@ -62,6 +62,27 @@ export default async (req: Request) => {
     }
   }
 
+  if (req.method === "PATCH") {
+    try {
+      requireAdmin(req);
+      const body = await req.json();
+      const id = Number(body.id);
+      const status = body.status;
+      if (!id || !["new", "read", "replied"].includes(status)) {
+        return jsonError("Valid id and status required", 400);
+      }
+      const [updated] = await db.sql`
+        UPDATE contact_messages SET status = ${status} WHERE id = ${id} RETURNING *
+      `;
+      if (!updated) return jsonError("Message not found", 404);
+      return Response.json({ id: String(updated.id), status: updated.status });
+    } catch (err) {
+      if (err instanceof Response) return err;
+      console.error("PATCH /api/contact error:", err);
+      return jsonError("Failed to update message", 500);
+    }
+  }
+
   return jsonError("Method not allowed", 405);
 };
 

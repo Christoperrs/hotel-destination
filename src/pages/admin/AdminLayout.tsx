@@ -1,5 +1,5 @@
 import { Link, Navigate, Outlet, useLocation } from "react-router-dom";
-import { LayoutDashboard, CalendarCheck, BedDouble, Users, Settings } from "lucide-react";
+import { LayoutDashboard, CalendarCheck, BedDouble, Users, Settings, Mail, Tag } from "lucide-react";
 import { useAuth } from "../../context/AuthContext";
 
 export function AdminLayout() {
@@ -18,6 +18,8 @@ export function AdminLayout() {
     { to: "/admin", label: "Overview", icon: LayoutDashboard },
     { to: "/admin/bookings", label: "Bookings", icon: CalendarCheck },
     { to: "/admin/rooms", label: "Rooms", icon: BedDouble },
+    { to: "/admin/promos", label: "Promos", icon: Tag },
+    { to: "/admin/messages", label: "Messages", icon: Mail },
     { to: "/admin/users", label: "Users", icon: Users },
     { to: "/admin/settings", label: "Settings", icon: Settings },
   ];

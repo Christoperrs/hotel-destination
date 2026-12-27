@@ -84,7 +84,13 @@ export function LoginPage() {
           <div>Guest: user@example.com / user123</div>
         </div>
 
-        <p className="mt-6 text-center text-sm text-secondary-600">
+        <p className="mt-4 text-center text-sm">
+          <Link to="/forgot-password" className="text-secondary-500 hover:text-primary-600">
+            Forgot your password?
+          </Link>
+        </p>
+
+        <p className="mt-3 text-center text-sm text-secondary-600">
           Don't have an account?{" "}
           <Link to="/register" className="text-primary-600 font-medium">
             Create one
