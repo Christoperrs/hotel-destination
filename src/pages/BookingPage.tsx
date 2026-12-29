@@ -175,6 +175,7 @@ export function BookingPage() {
                   <input
                     type="date"
                     required
+                    min={new Date().toISOString().slice(0, 10)}
                     value={checkIn}
                     onChange={(e) => setCheckIn(e.target.value)}
                     className="input"
@@ -187,6 +188,7 @@ export function BookingPage() {
                   <input
                     type="date"
                     required
+                    min={checkIn || new Date().toISOString().slice(0, 10)}
                     value={checkOut}
                     onChange={(e) => setCheckOut(e.target.value)}
                     className="input"

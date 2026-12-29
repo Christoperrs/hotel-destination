@@ -137,11 +137,13 @@ export interface Booking {
   status: "pending" | "confirmed" | "checked_in" | "checked_out" | "cancelled";
   paymentStatus: "unpaid" | "paid" | "refunded";
   paymentMethod: string | null;
+  paymentGateway?: string | null;
   source?: "direct" | "walk_in" | "phone" | "ota" | "corporate";
   invoiceNumber?: string | null;
   amountPaid?: number;
   checkedInAt?: string | null;
   checkedOutAt?: string | null;
+  expiresAt?: string | null;
   paidAt: string | null;
   createdAt: string;
 }

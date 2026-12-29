@@ -50,6 +50,8 @@ function mapBooking(row: any) {
     source: row.source || "direct",
     checkedInAt: row.checked_in_at || null,
     checkedOutAt: row.checked_out_at || null,
+    expiresAt: row.expires_at || null,
+    paymentGateway: row.payment_gateway || null,
     paidAt: row.paid_at || null,
     createdAt: row.created_at,
   };
@@ -165,6 +167,16 @@ export default async (req: Request, context: Context) => {
       }
 
       const result = await withTransaction(async (tx) => {
+        if (!staff) {
+          const todayIso = new Date().toISOString().slice(0, 10);
+          if (body.checkIn < todayIso) {
+            throw jsonError("Check-in date cannot be in the past", 400);
+          }
+        }
+
+        // Serialize concurrent allocations for the same (property, room) pair cleanly
+        await tx.query(`SELECT pg_advisory_xact_lock($1, $2)`, [property.id, body.roomId]);
+
         const roomRes = await tx.query(
           `SELECT id, name, price, capacity, available, weekend_price_multiplier
            FROM rooms
@@ -201,6 +213,7 @@ export default async (req: Request, context: Context) => {
                AND room_id = $2
                AND room_unit_id IS NOT NULL
                AND status != 'cancelled'
+               AND (status != 'pending' OR expires_at IS NULL OR expires_at >= NOW())
                AND check_in < $3::date
                AND check_out > $4::date`,
             [property.id, body.roomId, body.checkOut, body.checkIn]
@@ -243,6 +256,7 @@ export default async (req: Request, context: Context) => {
           const overlap = await tx.query(
             `SELECT id FROM bookings
              WHERE property_id = $1 AND room_id = $2 AND status != 'cancelled'
+               AND (status != 'pending' OR expires_at IS NULL OR expires_at >= NOW())
                AND check_in < $3::date AND check_out > $4::date
              LIMIT 1`,
             [property.id, body.roomId, body.checkOut, body.checkIn]
@@ -359,13 +373,14 @@ export default async (req: Request, context: Context) => {
             guest_name, guest_email, guest_phone, check_in, check_out, adults, children,
             special_requests, promo_code, subtotal_amount, discount_amount, tax_amount,
             extras_total, total_price, status, payment_status, source, idempotency_key,
-            checked_in_at
+            checked_in_at, expires_at
           ) VALUES (
             $1, $2, $3, $4, $5, $6,
             $7, $8, $9, $10::date, $11::date, $12, $13,
             $14, $15, $16, $17, $18,
             0, $19, $20, 'unpaid', $21, $22,
-            CASE WHEN $20 = 'checked_in' THEN NOW() ELSE NULL END
+            CASE WHEN $20 = 'checked_in' THEN NOW() ELSE NULL END,
+            CASE WHEN $20 = 'pending' THEN NOW() + INTERVAL '15 minutes' ELSE NULL END
           )
           RETURNING *`,
           [

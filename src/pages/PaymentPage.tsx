@@ -1,9 +1,27 @@
 import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { CheckCircle2, CreditCard, Calendar, ShieldCheck, Printer } from "lucide-react";
+import {
+  CheckCircle2,
+  CreditCard,
+  Calendar,
+  ShieldCheck,
+  Printer,
+  Clock,
+  ExternalLink,
+  RefreshCw,
+} from "lucide-react";
 import { Booking, Invoice } from "../types";
 import { apiFetch, createIdempotencyKey } from "../lib/api";
 import { useAuth } from "../context/AuthContext";
+
+interface PaymentSession {
+  mode: "midtrans" | "sandbox_auto" | "already_paid";
+  snapToken?: string;
+  redirectUrl?: string;
+  amountDue: number;
+  currency?: string;
+  expiresAt?: string | null;
+}
 
 export function PaymentPage() {
   const [searchParams] = useSearchParams();
@@ -13,14 +31,16 @@ export function PaymentPage() {
   const [verifiedEmail, setVerifiedEmail] = useState(searchParams.get("email") || "");
 
   const [booking, setBooking] = useState<Booking | null>(null);
+  const [session, setSession] = useState<PaymentSession | null>(null);
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [loading, setLoading] = useState(true);
   const [needsEmail, setNeedsEmail] = useState(false);
-  const [paymentMethod, setPaymentMethod] = useState("credit_card");
+  const [paymentMethod, setPaymentMethod] = useState("qris");
   const [processing, setProcessing] = useState(false);
   const [error, setError] = useState("");
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
 
-  const loadBooking = (emailOverride?: string) => {
+  const loadBooking = async (emailOverride?: string) => {
     if (!ref) {
       setLoading(false);
       return;
@@ -29,42 +49,96 @@ export function PaymentPage() {
     setLoading(true);
     setError("");
     const qs = emailParam ? `?email=${encodeURIComponent(emailParam)}` : "";
-    apiFetch<Booking>(`/api/bookings/${encodeURIComponent(ref)}${qs}`)
-      .then((b) => {
-        setBooking(b);
-        setNeedsEmail(false);
-      })
-      .catch((err) => {
-        if (err.message.toLowerCase().includes("email")) {
-          setNeedsEmail(true);
-        }
-        setError(err.message);
-      })
-      .finally(() => setLoading(false));
+    try {
+      const b = await apiFetch<Booking>(`/api/bookings/${encodeURIComponent(ref)}${qs}`);
+      setBooking(b);
+      setNeedsEmail(false);
+
+      if (b.paymentStatus !== "paid" && b.status !== "cancelled") {
+        const s = await apiFetch<PaymentSession>("/api/payments/create-session", {
+          method: "POST",
+          body: JSON.stringify({
+            bookingRef: b.bookingRef,
+            email: emailParam || b.guestEmail,
+          }),
+        }).catch(() => null);
+        if (s) setSession(s);
+      }
+    } catch (err: any) {
+      if (err.message?.toLowerCase().includes("email")) {
+        setNeedsEmail(true);
+      }
+      setError(err.message || "Failed to load booking");
+    } finally {
+      setLoading(false);
+    }
   };
 
   useEffect(() => {
     loadBooking();
   }, [ref, isAuthenticated]);
 
-  const handlePay = async (e: React.FormEvent) => {
+  // Countdown timer for 15-minute unpaid hold
+  useEffect(() => {
+    if (!booking?.expiresAt || booking.paymentStatus === "paid") {
+      setSecondsLeft(null);
+      return;
+    }
+    const updateTimer = () => {
+      const diff = Math.max(
+        0,
+        Math.floor((new Date(booking.expiresAt!).getTime() - Date.now()) / 1000)
+      );
+      setSecondsLeft(diff);
+    };
+    updateTimer();
+    const timer = setInterval(updateTimer, 1000);
+    return () => clearInterval(timer);
+  }, [booking?.expiresAt, booking?.paymentStatus]);
+
+  // Auto-poll booking status while awaiting Midtrans webhook settlement
+  useEffect(() => {
+    if (
+      !booking ||
+      booking.paymentStatus === "paid" ||
+      booking.status === "cancelled" ||
+      session?.mode !== "midtrans"
+    ) {
+      return;
+    }
+    const poll = setInterval(() => {
+      const emailParam = verifiedEmail || booking.guestEmail;
+      const qs = emailParam ? `?email=${encodeURIComponent(emailParam)}` : "";
+      apiFetch<Booking>(`/api/bookings/${encodeURIComponent(booking.bookingRef)}${qs}`)
+        .then((fresh) => {
+          if (fresh.paymentStatus === "paid" || fresh.status === "cancelled") {
+            setBooking(fresh);
+          }
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => clearInterval(poll);
+  }, [booking?.bookingRef, booking?.paymentStatus, session?.mode]);
+
+  const handleSandboxAutoPay = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!booking) return;
     setProcessing(true);
     setError("");
     try {
-      await apiFetch(`/api/bookings/${encodeURIComponent(booking.bookingRef)}`, {
-        method: "PATCH",
+      await apiFetch("/api/payments/webhook", {
+        method: "POST",
         headers: {
           "Idempotency-Key": createIdempotencyKey(),
         },
         body: JSON.stringify({
-          action: "pay",
-          paymentMethod,
+          mode: "sandbox_auto",
+          bookingRef: booking.bookingRef,
           email: verifiedEmail || booking.guestEmail,
+          paymentMethod,
         }),
       });
-      loadBooking(verifiedEmail || booking.guestEmail);
+      await loadBooking(verifiedEmail || booking.guestEmail);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Payment failed");
     } finally {
@@ -237,19 +311,40 @@ export function PaymentPage() {
     0,
     Math.round((booking.totalPrice - (booking.amountPaid || 0)) * 100) / 100
   );
+  const expired = secondsLeft !== null && secondsLeft <= 0;
+  const mins = secondsLeft != null ? Math.floor(secondsLeft / 60) : 0;
+  const secs = secondsLeft != null ? secondsLeft % 60 : 0;
 
   return (
     <div className="py-16 bg-gray-50 min-h-screen">
       <div className="container max-w-3xl">
-        <h1 className="font-serif text-3xl font-bold text-secondary-900 mb-2">
-          Complete Your Payment
-        </h1>
-        <p className="text-secondary-600 mb-8">
-          Booking Reference:{" "}
-          <span className="font-mono font-semibold text-secondary-900">
-            {booking.bookingRef}
-          </span>
-        </p>
+        <div className="flex flex-wrap justify-between items-start gap-4 mb-8">
+          <div>
+            <h1 className="font-serif text-3xl font-bold text-secondary-900 mb-1">
+              Automatic Payment Checkout
+            </h1>
+            <p className="text-secondary-600">
+              Booking Reference:{" "}
+              <span className="font-mono font-semibold text-secondary-900">
+                {booking.bookingRef}
+              </span>
+            </p>
+          </div>
+          {secondsLeft !== null && (
+            <div
+              className={`inline-flex items-center px-4 py-2 rounded-full text-sm font-mono font-semibold ${
+                expired
+                  ? "bg-red-100 text-red-700"
+                  : "bg-amber-100 text-amber-800"
+              }`}
+            >
+              <Clock size={16} className="mr-2" />
+              {expired
+                ? "Hold Expired"
+                : `Hold expires in ${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`}
+            </div>
+          )}
+        </div>
 
         {error && (
           <div className="mb-6 p-4 rounded bg-red-50 text-red-700 text-sm">
@@ -258,58 +353,90 @@ export function PaymentPage() {
         )}
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-          <form
-            onSubmit={handlePay}
-            className="md:col-span-2 bg-white rounded-lg p-6 shadow-elegant space-y-6"
-          >
-            <h2 className="font-serif text-xl font-semibold flex items-center">
-              <CreditCard size={20} className="mr-2 text-primary-600" />
-              Payment Method
-            </h2>
+          <div className="md:col-span-2 bg-white rounded-lg p-6 shadow-elegant space-y-6">
+            {session?.mode === "midtrans" && session.redirectUrl ? (
+              <div className="space-y-4">
+                <h2 className="font-serif text-xl font-semibold flex items-center">
+                  <CreditCard size={20} className="mr-2 text-primary-600" />
+                  Midtrans Automatic Payment Gateway
+                </h2>
+                <p className="text-sm text-secondary-600">
+                  Pay securely via QRIS, Virtual Account (BCA, BNI, BRI, Mandiri), GoPay, or Credit Card. Your booking will confirm automatically upon settlement.
+                </p>
+                <div className="flex flex-wrap gap-3">
+                  <a
+                    href={session.redirectUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="btn btn-accent inline-flex items-center"
+                  >
+                    Proceed to Midtrans Payment <ExternalLink size={16} className="ml-2" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => loadBooking(verifiedEmail || booking.guestEmail)}
+                    className="btn btn-outline inline-flex items-center"
+                  >
+                    <RefreshCw size={15} className="mr-1.5" /> Check Status
+                  </button>
+                </div>
+                <p className="text-xs text-secondary-400">
+                  This page automatically checks for webhook confirmation every 4 seconds.
+                </p>
+              </div>
+            ) : (
+              <form onSubmit={handleSandboxAutoPay} className="space-y-6">
+                <h2 className="font-serif text-xl font-semibold flex items-center">
+                  <CreditCard size={20} className="mr-2 text-primary-600" />
+                  Instant Automatic Payment
+                </h2>
 
-            <div className="space-y-3">
-              {[
-                { id: "credit_card", label: "Credit / Debit Card" },
-                { id: "bank_transfer", label: "Bank Transfer" },
-                { id: "qris", label: "QRIS / Instant Pay" },
-                { id: "pay_at_hotel", label: "Pay at Hotel Check-in" },
-              ].map((m) => (
-                <label
-                  key={m.id}
-                  className={`flex items-center p-4 border rounded-lg cursor-pointer ${
-                    paymentMethod === m.id
-                      ? "border-primary-600 bg-primary-50/40"
-                      : "border-gray-200"
-                  }`}
+                <div className="space-y-3">
+                  {[
+                    { id: "qris", label: "QRIS Instant Pay (Auto-Verified)" },
+                    { id: "bank_transfer", label: "Virtual Account / Bank Transfer" },
+                    { id: "credit_card", label: "Credit / Debit Card" },
+                  ].map((m) => (
+                    <label
+                      key={m.id}
+                      className={`flex items-center p-4 border rounded-lg cursor-pointer ${
+                        paymentMethod === m.id
+                          ? "border-primary-600 bg-primary-50/40"
+                          : "border-gray-200"
+                      }`}
+                    >
+                      <input
+                        type="radio"
+                        name="paymentMethod"
+                        value={m.id}
+                        checked={paymentMethod === m.id}
+                        onChange={(e) => setPaymentMethod(e.target.value)}
+                        className="mr-3"
+                      />
+                      <span className="font-medium text-secondary-800">{m.label}</span>
+                    </label>
+                  ))}
+                </div>
+
+                <div className="flex items-center text-xs text-secondary-500">
+                  <ShieldCheck size={16} className="mr-1.5 text-success-500" />
+                  Protected by transactional idempotency keys & automated webhook settlement.
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={processing || expired}
+                  className="btn btn-accent w-full"
                 >
-                  <input
-                    type="radio"
-                    name="paymentMethod"
-                    value={m.id}
-                    checked={paymentMethod === m.id}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
-                    className="mr-3"
-                  />
-                  <span className="font-medium text-secondary-800">{m.label}</span>
-                </label>
-              ))}
-            </div>
-
-            <div className="flex items-center text-xs text-secondary-500">
-              <ShieldCheck size={16} className="mr-1.5 text-success-500" />
-              Protected with transactional idempotency keys to prevent duplicate charges.
-            </div>
-
-            <button
-              type="submit"
-              disabled={processing}
-              className="btn btn-accent w-full"
-            >
-              {processing
-                ? "Processing..."
-                : `Confirm & Pay $${amountDue.toFixed(2)}`}
-            </button>
-          </form>
+                  {processing
+                    ? "Settling Payment..."
+                    : expired
+                    ? "Reservation Hold Expired"
+                    : `Pay & Confirm $${amountDue.toFixed(2)}`}
+                </button>
+              </form>
+            )}
+          </div>
 
           <div className="bg-white rounded-lg p-6 shadow-sm h-fit space-y-3 text-sm">
             <h3 className="font-serif text-lg font-semibold border-b pb-2">

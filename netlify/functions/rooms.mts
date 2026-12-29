@@ -77,6 +77,7 @@ export default async (req: Request, context: Context) => {
           FROM bookings
           WHERE property_id = ${property.id}
             AND status != 'cancelled'
+            AND (status != 'pending' OR expires_at IS NULL OR expires_at >= NOW())
             AND check_in < ${checkOut}::date
             AND check_out > ${checkIn}::date
           GROUP BY room_id
@@ -87,6 +88,7 @@ export default async (req: Request, context: Context) => {
           FROM bookings
           WHERE property_id = ${property.id}
             AND status != 'cancelled'
+            AND (status != 'pending' OR expires_at IS NULL OR expires_at >= NOW())
             AND room_unit_id IS NULL
             AND check_in < ${checkOut}::date
             AND check_out > ${checkIn}::date

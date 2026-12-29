@@ -12,6 +12,10 @@ import {
   createTenantSchema,
 } from "../netlify/functions/_lib/validation.mts";
 import { verifyCsrfOrigin } from "../netlify/functions/_lib/http.mts";
+import {
+  computeMidtransSignature,
+  verifyMidtransSignature,
+} from "../netlify/functions/_lib/midtrans.mts";
 
 describe("calculateBookingPrice", () => {
   it("applies weekend multiplier on Fri/Sat nights and property tax", () => {
@@ -247,5 +251,51 @@ describe("CSRF Origin verification", () => {
     }
     expect(caught).toBeInstanceOf(Response);
     expect((caught as Response).status).toBe(403);
+  });
+});
+
+describe("Midtrans webhook signature verification", () => {
+  it("accepts valid SHA-512 signature and rejects tampered payloads", () => {
+    const serverKey = "SB-Mid-server-TESTKEY12345";
+    const orderId = "LX-20261229-ABCD1234";
+    const statusCode = "200";
+    const grossAmount = "350.00";
+
+    const sig = computeMidtransSignature({
+      orderId,
+      statusCode,
+      grossAmount,
+      serverKey,
+    });
+
+    expect(
+      verifyMidtransSignature({
+        orderId,
+        statusCode,
+        grossAmount,
+        serverKey,
+        signatureKey: sig,
+      })
+    ).toBe(true);
+
+    expect(
+      verifyMidtransSignature({
+        orderId,
+        statusCode,
+        grossAmount: "10.00",
+        serverKey,
+        signatureKey: sig,
+      })
+    ).toBe(false);
+
+    expect(
+      verifyMidtransSignature({
+        orderId,
+        statusCode,
+        grossAmount,
+        serverKey,
+        signatureKey: "tampered",
+      })
+    ).toBe(false);
   });
 });
